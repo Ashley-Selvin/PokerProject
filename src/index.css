@@ -1,0 +1,133 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
+All colors MUST be HSL.
+*/
+
+@layer base {
+  :root {
+    /* Casino Poker Theme */
+    --background: 220 15% 8%;
+    --foreground: 45 100% 95%;
+
+    --card: 0 0% 98%;
+    --card-foreground: 220 15% 15%;
+
+    --popover: 220 15% 12%;
+    --popover-foreground: 45 100% 95%;
+
+    /* Casino Green - Primary color for poker table */
+    --primary: 120 60% 25%;
+    --primary-foreground: 45 100% 95%;
+
+    /* Gold accents for luxury feel */
+    --secondary: 45 85% 55%;
+    --secondary-foreground: 220 15% 15%;
+
+    --muted: 220 15% 18%;
+    --muted-foreground: 45 20% 65%;
+
+    /* Amber accents for chips and highlights */
+    --accent: 45 95% 65%;
+    --accent-foreground: 220 15% 15%;
+
+    --destructive: 0 75% 55%;
+    --destructive-foreground: 45 100% 95%;
+
+    --border: 220 15% 20%;
+    --input: 220 15% 15%;
+    --ring: 45 85% 55%;
+
+    --radius: 0.75rem;
+
+    /* Poker-specific design tokens */
+    --felt-green: 120 60% 25%;
+    --felt-dark: 120 50% 15%;
+    --chip-red: 0 75% 55%;
+    --chip-blue: 220 75% 55%;
+    --chip-green: 120 75% 45%;
+    --chip-black: 220 15% 15%;
+    --chip-white: 0 0% 95%;
+    --gold-accent: 45 95% 65%;
+    --gold-dark: 45 75% 45%;
+
+    /* Gradients */
+    --gradient-felt: linear-gradient(135deg, hsl(var(--felt-green)), hsl(var(--felt-dark)));
+    --gradient-gold: linear-gradient(135deg, hsl(var(--gold-accent)), hsl(var(--gold-dark)));
+    --gradient-dark: linear-gradient(180deg, hsl(var(--background)), hsl(220 15% 5%));
+
+    /* Shadows */
+    --shadow-card: 0 4px 12px hsl(220 15% 5% / 0.4);
+    --shadow-chip: 0 2px 8px hsl(220 15% 5% / 0.6);
+    --shadow-elegant: 0 8px 25px hsl(220 15% 5% / 0.5);
+
+    /* Animation */
+    --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+
+    --sidebar-background: 0 0% 98%;
+
+    --sidebar-foreground: 240 5.3% 26.1%;
+
+    --sidebar-primary: 240 5.9% 10%;
+
+    --sidebar-primary-foreground: 0 0% 98%;
+
+    --sidebar-accent: 240 4.8% 95.9%;
+
+    --sidebar-accent-foreground: 240 5.9% 10%;
+
+    --sidebar-border: 220 13% 91%;
+
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 212.7 26.8% 83.9%;
+    --sidebar-background: 240 5.9% 10%;
+    --sidebar-foreground: 240 4.8% 95.9%;
+    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 3.7% 15.9%;
+    --sidebar-accent-foreground: 240 4.8% 95.9%;
+    --sidebar-border: 240 3.7% 15.9%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}

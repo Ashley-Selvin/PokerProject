@@ -1,0 +1,42 @@
+{
+  // Compiler options for TypeScript
+  "compilerOptions": {
+    // ------------------------
+    // JavaScript/ECMAScript Settings
+    // ------------------------
+    "target": "ES2020",                  // Output JS version
+    "lib": ["ES2020", "DOM", "DOM.Iterable"], // Included library definitions
+    "module": "ESNext",                  // Module system
+    "moduleResolution": "bundler",       // Module resolution strategy for modern bundlers
+    "allowImportingTsExtensions": true,  // Allows importing TypeScript files with extensions
+    "isolatedModules": true,             // Required for single-file transpilation (e.g., Vite)
+    "moduleDetection": "force",          // Force TS to detect modules even without exports
+    "noEmit": true,                      // Do not emit compiled JS (useful for type-checking only)
+    "useDefineForClassFields": true,     // Use JS's native class fields semantics
+
+    // ------------------------
+    // JSX / React Settings
+    // ------------------------
+    "jsx": "react-jsx",                  // Enable React 17+ JSX transform
+
+    // ------------------------
+    // Linting / Strictness
+    // ------------------------
+    "strict": false,                     // Disable all strict type-checking
+    "noUnusedLocals": false,             // Allow unused locals
+    "noUnusedParameters": false,         // Allow unused parameters
+    "noImplicitAny": false,              // Allow variables to have implicit `any`
+    "noFallthroughCasesInSwitch": false, // Disable fallthrough checks in switch statements
+
+    // ------------------------
+    // Project Structure
+    // ------------------------
+    "baseUrl": ".",                      // Base path for module resolution
+    "paths": {                           // Aliases for imports
+      "@/*": ["./src/*"]
+    }
+  },
+
+  // Include all TypeScript files in the src folder
+  "include": ["src"]
+}
