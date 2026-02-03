@@ -64,12 +64,24 @@ Check versions:
 node --version
 npm --version
 
-Clone The Repository:
+📦 Installation
+
+Clone the repository:
+
 git clone https://github.com/PinkFluffyFis/PokerProject.git
 cd PokerProject
 
-Install Dependancies:
+
+Install dependencies:
+
 npm install
 
-Running the Project:
+▶️ Running the Project
+
+Start the development server:
+
 npm run dev
+
+
+Vite will start a local server (usually at http://localhost:5173).
+Open the URL in your browser to play the game.
