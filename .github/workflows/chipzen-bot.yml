@@ -1,0 +1,63 @@
+name: chipzen-bot
+
+# Builds the Chipzen upload tarball for the poker bot in chipzen-bot/.
+# Download it from the run's "Artifacts" section (pokerproject-bot-tarball)
+# and upload that .tar.gz through the Chipzen web UI.
+
+on:
+  push:
+    paths:
+      - "chipzen-bot/**"
+      - ".github/workflows/chipzen-bot.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Chipzen SDK
+        run: pip install "chipzen-bot~=0.8"
+
+      - name: Validate (same checks as the upload pipeline)
+        working-directory: chipzen-bot
+        env:
+          POKERPROJECT_LOG: "0"
+        run: |
+          chipzen-sdk validate .
+          chipzen-sdk validate . --check-connectivity
+
+      - name: Build image
+        run: docker build -t pokerproject-bot:latest chipzen-bot
+
+      - name: Check image contract
+        run: |
+          uid=$(docker run --rm --entrypoint id pokerproject-bot:latest -u)
+          echo "uid=$uid"; test "$uid" != "0"
+          docker run --rm --user 0 --entrypoint find pokerproject-bot:latest / -xdev -perm /6000 -type f | tee suid.txt
+          test ! -s suid.txt
+          docker run --rm --read-only --entrypoint python pokerproject-bot:latest -c "import bot, time; t=time.time(); bot._load_tables(); print('module', bot.__file__, 'tables %.2fs' % (time.time()-t))"
+          docker image inspect pokerproject-bot:latest --format 'image size: {{.Size}} bytes'
+
+      - name: Latency benchmark at the platform's 0.25 vCPU / 512 MB
+        run: |
+          docker run --rm --cpus=0.25 --memory=512m --read-only --tmpfs /tmp \
+            -v "$PWD/chipzen-bot/dev:/opt/dev:ro" \
+            --entrypoint python pokerproject-bot:latest /opt/dev/bench.py 6
+
+      - name: Export upload tarball
+        run: |
+          docker save pokerproject-bot:latest | gzip > pokerproject-bot.tar.gz
+          ls -lh pokerproject-bot.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pokerproject-bot-tarball
+          path: pokerproject-bot.tar.gz
+          retention-days: 30
