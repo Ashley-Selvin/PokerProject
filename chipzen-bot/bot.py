@@ -1,8 +1,8 @@
 # cython: language_level=3str
 """PokerProject -- heads-up no-limit hold'em bot for the Chipzen arena.
 
-Strategy in one paragraph: every decision is an expected-value comparison
-between the legal actions. Equity comes from a precomputed 169x169 preflop
+Strategy in one paragraph: every decision is a risk-adjusted expected-value
+comparison between the legal actions. Equity comes from a precomputed 169x169 preflop
 all-in table and, after the flop, from a range-weighted Monte Carlo (exact
 enumeration on the river). The opponent's range is narrowed after each of
 their actions using an opponent model built during the match: how often they
@@ -767,7 +767,7 @@ def allin_call_prior(eff_bb, width):
     equilibrium calling range for this depth). If their range is already
     narrowed to `width` of all hands, most of it is inside that set.
     """
-    q_abs = 0.22 + 0.7 * math.exp(-eff_bb / 9.0)
+    q_abs = 0.30 + 0.6 * math.exp(-eff_bb / 12.0)
     return clamp(q_abs / max(width, 0.02), 0.05, 0.97)
 
 
@@ -775,7 +775,7 @@ class OppModel:
     def __init__(self):
         self.counts = {}
         self.fold_obs = []  # (s, folded) facing our postflop bets
-        self.ai_obs = []  # (eff_bb, narrowed, called) facing our preflop all-ins
+        self.ai_obs = []  # (prior call prob, called) facing our preflop all-ins
         # (hit, random_hit_rate) per action kind: pf, post_bet, post_raise, post_call, post_check
         self.rho_obs = {"pf": [], "post_bet": [], "post_raise": [], "post_call": [], "post_check": []}
         self.hands = 0
@@ -808,6 +808,13 @@ class OppModel:
                     for k, v in d.items():
                         pooled[k] = pooled.get(k, 0) + v
             prior = self._smooth(pooled, prior, K_PRIOR)
+        if "fold" in prior and base in ("pf1_bb", "pf1_sb", "pf2", "f", "r"):
+            g = self.global_fold_delta()
+            if g:
+                pf = prior["fold"]
+                pf2 = sig(logit(pf) + g)
+                scale = (1.0 - pf2) / max(1e-6, 1.0 - pf)
+                prior = {a: (pf2 if a == "fold" else p * scale) for a, p in prior.items()}
         return self._smooth(self.counts.get(node) or {}, prior, K_PRIOR)
 
     @staticmethod
@@ -826,27 +833,61 @@ class OppModel:
             f["raise"] = f.get("raise", 0.0) + f.pop("allin")
         return f
 
+    def global_fold_delta(self):
+        """Logit shift of this opponent's fold rate vs priors, over every spot
+        where they faced a bet or raise. Lets a station (never folds) or a
+        nit (always folds) be read before each specific spot has data."""
+        key = ("gfd", self.hands, len(self.fold_obs), len(self.ai_obs))
+        v = self._rho_cache.get(key)
+        if v is not None:
+            return v
+        n = 0.0
+        f = 0.0
+        e = 0.0
+        for node, d in self.counts.items():
+            base = node[0] if node[0] in "fr" and len(node) == 2 else node
+            if base not in ("pf1_bb", "pf1_sb", "pf2", "f", "r"):
+                continue
+            pf = PRIORS[base]["fold"]
+            for ch, c in d.items():
+                n += c
+                e += c * pf
+                if ch == "fold":
+                    f += c
+        for qp, called in self.ai_obs:
+            n += 1
+            e += 1.0 - qp
+            f += 0.0 if called else 1.0
+        if n <= 0:
+            v = 0.0
+        else:
+            mb = e / n
+            v = clamp(logit((f + 2.0 * mb) / (n + 2.0)) - logit(mb), -3.0, 3.0)
+        self._rho_cache[key] = v
+        return v
+
     def allin_call(self, eff_bb, width):
         q0 = allin_call_prior(eff_bb, width)
-        # Pooled residual: how much more / less often than the prior they call.
-        if not self.ai_obs:
-            return q0
+        g = -self.global_fold_delta()  # folds less -> calls more
+        n = len(self.ai_obs)
+        if n == 0:
+            return clamp(sig(logit(q0) + g), 0.02, 0.99)
         exp = 0.0
         hit = 0.0
         for qp, called in self.ai_obs:
             exp += qp
             hit += 1.0 if called else 0.0
-        n = len(self.ai_obs)
         mb = exp / n
         obs = (hit + 3.0 * mb) / (n + 3.0)
-        delta = clamp(logit(obs) - logit(mb), -3.5, 3.5)
+        d_ai = clamp(logit(obs) - logit(mb), -3.5, 3.5)
+        delta = (n * d_ai + 4.0 * g) / (n + 4.0)
         return clamp(sig(logit(q0) + delta), 0.02, 0.99)
 
     def fold_prob(self, s, street):
         """P(opponent folds to a bet of s x pot) on a given street."""
         obs = self.fold_obs
         if not obs:
-            return base_fold(s)
+            return clamp(sig(logit(base_fold(s)) + self.global_fold_delta()), 0.01, 0.985)
         tot_b = 0.0
         tot_f = 0.0
         st_b = 0.0
@@ -869,6 +910,8 @@ class OppModel:
             delta = (st_n * d_st + 6.0 * d_all) / (st_n + 6.0)
         else:
             delta = d_all
+        g = self.global_fold_delta()
+        delta = (n * delta + 4.0 * g) / (n + 4.0)
         delta = clamp(delta, -4.0, 4.0)
         return clamp(sig(logit(base_fold(s)) + delta), 0.01, 0.985)
 
@@ -1160,17 +1203,20 @@ class RangeTracker:
                 rho = model.rho("pf")
                 if node == "pfai":
                     q = model.allin_call(eff_bb_fn(), range_width(self.cw, avail))
-                    ev["q_prior"] = allin_call_prior(eff_bb_fn(), range_width(self.cw, avail))
                     lo, hi = 1.0 - q, 1.0
                 else:
                     lo, hi = self._band(model, node, choice)
                 pct = self.pf_pct(avail)
                 self.records.append(("pf", node, choice, lo, hi, pct))
+                # Likelihood of this action given the hand: with prob rho the
+                # bot acts "in band"; otherwise it picks the action at random
+                # with its overall frequency (hi - lo).
+                fa = max(0.02, hi - lo)
                 for c in range(169):
                     if self.cw[c] > 0:
                         p = pct.get(c, 0.5)
-                        m = rho * band_weight(p, lo, hi, 0.035) + (1.0 - rho)
-                        self.cw[c] *= max(m, 0.004)
+                        m = rho * band_weight(p, lo, hi, 0.035) + (1.0 - rho) * fa
+                        self.cw[c] *= max(m, 0.002)
             else:
                 nb = {1: 3, 2: 4, 3: 5}[st]
                 board = board_full[:nb]
@@ -1185,19 +1231,12 @@ class RangeTracker:
                 pct = self.post_pct()
                 self.records.append((kind, node, choice, lo, hi, pct))
                 w = self.w
+                fa = max(0.02, hi - lo)
                 for ci in w:
                     p = pct.get(ci, 0.5)
-                    m = rho * band_weight(p, lo, hi, 0.05) + (1.0 - rho)
-                    w[ci] *= max(m, 0.004)
+                    m = rho * band_weight(p, lo, hi, 0.05) + (1.0 - rho) * fa
+                    w[ci] *= max(m, 0.002)
                 self.pct_cache = None
-
-    def _narrowed(self, events, ev):
-        for e in events:
-            if e is ev:
-                break
-            if e["who"] == "opp" and e["act"] == "raise":
-                return True
-        return False
 
     @staticmethod
     def _band(model, node, choice):
@@ -1318,7 +1357,7 @@ def postflop_profile(hero, board, tracker, deadline, rng):
     samples = []
     rnd = rng.random
     n = 0
-    max_n = 6000
+    max_n = 20000
     while n < max_n:
         n += 1
         if (n & 63) == 0 and time.perf_counter() > deadline:
@@ -1344,6 +1383,9 @@ def postflop_profile(hero, board, tracker, deadline, rng):
 
 LOG = os.environ.get("POKERPROJECT_LOG", "1") == "1"
 RISK_GAMMA = float(os.environ.get("POKERPROJECT_RISK", "0.8"))
+RISK_LO = float(os.environ.get("POKERPROJECT_RISK_LO", "6"))
+RISK_SPAN = float(os.environ.get("POKERPROJECT_RISK_SPAN", "25"))
+RISK_EDGE = float(os.environ.get("POKERPROJECT_RISK_EDGE", "1.5"))
 
 
 class MyBot(Bot):
@@ -1444,16 +1486,29 @@ class MyBot(Bot):
 
     # ---- helpers --------------------------------------------------------------
     def _opp_seat(self, state):
+        """The (main) opponent: the live seat that acted most recently."""
         me = state.your_seat if self.my_seat is None else self.my_seat
         n = len(state.opponent_stacks) + 1
-        seen = [e.get("seat") for e in state.action_history]
-        for s in seen:
-            if s is not None and s != me:
+        folded = set()
+        last = None
+        for e in state.action_history:
+            s = e.get("seat")
+            if s is None or s == me:
+                continue
+            if e.get("action") == "fold":
+                folded.add(s)
+            elif s not in folded:
+                last = s
+        if last is not None and last not in folded:
+            return last
+        for e in state.action_history:
+            s = e.get("seat")
+            if s is not None and s != me and s not in folded:
                 return s
         for s in range(n):
             if s != me:
                 return s
-        return 1 - me
+        return 1 - me if me in (0, 1) else 0
 
     @staticmethod
     def _blinds(history):
@@ -1490,8 +1545,6 @@ class MyBot(Bot):
         narrowed = False
         for ev in events:
             if ev["who"] == "opp":
-                if ev["act"] == "raise" and ev["street"] == "preflop":
-                    pass
                 m.add(ev["node"], ev["choice"])
                 if ev["node"] == "pfai":
                     m.ai_obs.append((allin_call_prior(eff_bb, 0.35 if narrowed else 1.0), ev["choice"] == "call"))
@@ -1632,7 +1685,26 @@ class MyBot(Bot):
         eff_bb = eff / float(bb)
         self._eff_bb = eff_bb
         total = float(max(1, state.your_stack + sum(state.opponent_stacks) + state.pot))
-        self._g = RISK_GAMMA * clamp((eff_bb - 6.0) / 25.0, 0.0, 1.0) / total
+        # The bigger our edge over this opponent, the less we want to flip
+        # for the match: a clearly exploitable opponent (never folds, always
+        # folds, or acts at random) raises our risk aversion.
+        m = self.model
+        edge = clamp(abs(m.global_fold_delta()) / 1.5, 0.0, 1.0)
+        if m.showdowns >= 3:
+            edge = max(edge, clamp((0.6 - m.rho("post_bet")) / 0.4, 0.0, 1.0))
+        # ...unless they force the variance on us by shoving constantly:
+        # then waiting only bleeds blinds.
+        n_pf = 0
+        n_ai = 0
+        for node in ("pf0_sb", "pf0_bb", "pf1_bb", "pf1_sb", "pf2"):
+            d = m.counts.get(node)
+            if d:
+                n_pf += sum(d.values())
+                n_ai += d.get("allin", 0)
+        shove_rate = (n_ai + 0.5) / (n_pf + 5.0)
+        edge *= 1.0 - clamp((shove_rate - 0.2) / 0.4, 0.0, 1.0)
+        gamma = RISK_GAMMA * (1.0 + RISK_EDGE * edge)
+        self._g = gamma * clamp((eff_bb - RISK_LO) / RISK_SPAN, 0.0, 1.0) / total
         tr = self._get_tracker(me, opp, bb, state.action_history)
         tr.hero = hole
         tr.process(events, board, self.model, lambda: eff_bb)
@@ -1735,6 +1807,17 @@ class MyBot(Bot):
             ev, var = lottery([(eq_x, 2 * E - add_from_now), (1 - eq_x, -add_from_now)])
             return ev - g * var
 
+        # When we get re-raised deep, the hand only sometimes ends all-in;
+        # otherwise we play a bigger pot with position/realisation as usual.
+        p_ai = clamp((40.0 - eff_bb) / 30.0, 0.3, 1.0)
+
+        def reraised_branch(eq_x, bet_to, sunk):
+            """Value (relative to folding now) if they re-raise our bet_to."""
+            rr_to = min(E, 3.0 * bet_to)
+            v_pot = eq_x * R * (2 * rr_to) - (rr_to - sunk)
+            v = p_ai * allin_branch(eq_x, E - sunk) + (1.0 - p_ai) * v_pot
+            return v
+
         if C > 0:
             cands.append((0.0, "fold", 0, "fold", 0.0))
             call_amt = min(C, my_stack)
@@ -1749,7 +1832,7 @@ class MyBot(Bot):
                 p_raise = fr.get("raise", 0.0)
                 eq_chk = clamp(prof.band(0.0, 1.0 - p_raise) * R, 0.0, 1.0)
                 eq_r = prof.top(max(p_raise, 0.02))
-                v_raised = max(-call_amt, allin_branch(eq_r, E - my_st))
+                v_raised = max(-call_amt, reraised_branch(eq_r, opp_st + 3 * bb, my_st))
                 ev, var = lottery([
                     ((1 - p_raise) * eq_chk, pot_after - call_amt),
                     ((1 - p_raise) * (1 - eq_chk), -call_amt),
@@ -1803,7 +1886,7 @@ class MyBot(Bot):
             opp_add = X - opp_st
             pot_c = P + add + opp_add
             eqR = clamp(eq_c * (R + 0.03), 0.0, 1.0)
-            v_r = max(-add, allin_branch(eq_rr, E - my_st))
+            v_r = max(-add, reraised_branch(eq_rr, X, my_st))
             ev, var = lottery([
                 (pf_, P),
                 (pc_ * eqR, pot_c - add),
@@ -1840,7 +1923,7 @@ class MyBot(Bot):
         g = self._g
         tr._sync_board(board)
         street = STREET_NUM.get(state.phase, 1)
-        budget = 0.55 if street < 3 else 0.0
+        budget = 0.9 if street < 3 else 0.0
         deadline = t0 + budget
         prof = postflop_profile(hole, board, tr, deadline, self.rng)
         eq_all = prof.all()
@@ -2024,6 +2107,13 @@ class MyBot(Bot):
             wins += 1.0 if hs > best_o else (0.5 if hs == best_o else 0.0)
         eq = wins / max(1, n)
         P = state.pot
+        if not board:
+            top = 1.0 - PF_PCT[class_of(hole[0], hole[1])]
+            va0 = state.valid_actions or []
+            if top <= 0.04 and "raise" in va0:
+                return Action.raise_to(max(state.min_raise, state.to_call * 3 + P))
+            if top <= 0.15 and "call" in va0 and state.to_call <= 0.08 * max(1, state.your_stack):
+                return Action.call()
         C = state.to_call
         va = state.valid_actions or []
         if "raise" in va and eq > 0.6 + 0.05 * n_opp:

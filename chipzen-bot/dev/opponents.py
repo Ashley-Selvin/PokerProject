@@ -223,8 +223,13 @@ def load_sdk_examples():
     return {"sdk_call": CallBot, "sdk_random": SdkRandom, "sdk_tag": TightAggressiveBot}
 
 
+class SelfPlay(B.MyBot):
+    name = "self"
+
+
 def roster():
     r = {
+        "self": SelfPlay,
         "station": CallStation, "checkfold": CheckFold, "shover": Shover, "maniac": Maniac,
         "random": RandomBot, "nit": Nit, "tag": TAG, "lag": LAG, "pushfold": PushFold,
     }
